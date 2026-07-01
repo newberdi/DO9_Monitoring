@@ -1,0 +1,29 @@
+groups:
+  - name: system_alerts
+    rules:
+      - alert: LowMemory
+        expr: node_memory_MemAvailable_bytes < 104857600
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Доступная память меньше 100 МБ"
+          description: "На узле {{ $labels.instance }} доступно {{ $value | humanize }}B"
+
+      - alert: HighRAM
+        expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) > 1073741824
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Затраченная RAM больше 1 ГБ"
+          description: "На узле {{ $labels.instance }} использовано {{ $value | humanize }}B"
+
+      - alert: HighCPU
+        expr: rate(container_cpu_usage_seconds_total{name=~".+"}[5m]) * 100 > 10
+        for:  10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Использование CPU > 10%"
+          description: "Контейнер {{ $labels.name }} использует {{ printf \"%.2f\" $value }}% CPU"

@@ -1,0 +1,85 @@
+global:
+  resolve_timeout: 5m     # если алерт исчез и 5 мин нет новостей - считать решен
+  smtp_smarthost: 'smtp.yandex.ru:465'
+  smtp_from: 'my_mail@yandex.ru'
+  smtp_auth_username: 'my_mail@yandex.ru'
+  smtp_auth_password: '' # pass
+  smtp_require_tls: false
+
+route:
+  receiver: 'default'
+  group_by: ['alertname', 'instance']
+  group_wait: 10s         # ждать 10 сек перед первой отправкой (собирать похожие)
+  group_interval: 10s     # каждые 10 сек отправлять новые алерты из группы
+  repeat_interval: 1h     # если алерт висит час, отправить повторно
+  routes:
+    - match:
+        alertname: 'HighCPU'
+      receiver: 'cpu-alert'
+    - match:
+        alertname: 'HighRAM'
+      receiver: 'ram-alert'
+    - match:
+        alertname: 'LowMemory'
+      receiver: 'memory-alert'
+    - match:
+        alertname: '.*'
+      receiver: 'default'
+
+receivers:
+  - name: 'default'
+    email_configs:
+      - to: 'my_mail@yandex.ru'
+        headers:
+          Subject: '[ALERT] {{ .GroupLabels.alertname }}'
+    telegram_configs:
+      - bot_token: '' # <bot_token>
+        chat_id: # <chat_id>
+        message: |
+          🚨 {{ .CommonAnnotations.summary }}
+          Severity: {{ .CommonLabels.severity }}
+          Alert: {{ .CommonLabels.alertname }}
+          {{ .CommonAnnotations.description }}
+          
+
+  - name: 'cpu-alert'
+    email_configs:
+      - to: 'my_mail@yandex.ru'
+        headers:
+          Subject: '[CPU] {{ .GroupLabels.alertname }}'
+    telegram_configs:
+      - bot_token: '' # <bot_token>
+        chat_id:  # <chat_id>
+        message: |
+          🔥 {{ .CommonAnnotations.summary }}
+          Severity: {{ .CommonLabels.severity }}
+          {{ .CommonAnnotations.description }}
+          
+
+  - name: 'ram-alert'
+    email_configs:
+      - to: 'my_mail@yandex.ru'
+        headers:
+          Subject: '[RAM] {{ .GroupLabels.alertname }}'
+    telegram_configs:
+      - bot_token: '' # <bot_token>
+        chat_id:  # <chat_id>
+        message: |
+          💿 {{ .CommonAnnotations.summary }}
+          Severity: {{ .CommonLabels.severity }}
+          {{ .CommonAnnotations.description }}
+          
+
+  - name: 'memory-alert'
+    email_configs:
+      - to: 'my_mail@yandex.ru'
+        headers:
+          Subject: '[MEMORY] {{ .GroupLabels.alertname }}'
+    telegram_configs:
+      - bot_token: '' # <bot_token>
+        chat_id:  # <chat_id>
+        message: |
+          🧠 {{ .CommonAnnotations.summary }}
+          Severity: {{ .CommonLabels.severity }}
+          {{ .CommonAnnotations.description }}
+          

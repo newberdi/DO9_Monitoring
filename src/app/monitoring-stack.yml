@@ -1,0 +1,189 @@
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    configs:    # для конфигурационных файлов
+      - source: prometheus_config
+        target: /etc/prometheus/prometheus.yml
+      - source: prometheus_alerts
+        target: /etc/prometheus/alerts.yml
+    volumes:    # для хранения TSDB
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'   # Где хранить метрики
+      - '--web.console.libraries=/etc/prometheus/console_libraries'   # Статические файлы для веб-интерфейса (устаревшие консоли Prometheus)
+      - '--web.console.templates=/etc/prometheus/consoles'    # Шаблоны для консолей
+      - '--web.enable-lifecycle'  # Разрешает перезагрузку конфига без остановки
+    networks:
+      - monitoring
+      - backend
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+  loki:
+    image: grafana/loki:latest
+    ports:
+      - "3100:3100"
+    configs:
+      - source: loki_config
+        target: /etc/loki/loki-config.yml
+    volumes:
+      - loki_data:/loki
+    command: -config.file=/etc/loki/loki-config.yml   # путь к файлу конфигурации
+    networks:
+      - monitoring
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+    configs:
+      - source: grafana_datasources
+        target: /etc/grafana/provisioning/datasources/datasources.yml   # подключает Prometheus и Loki как источники данных
+      - source: grafana_dashboards_config
+        target: /etc/grafana/provisioning/dashboards/dashboards.yml   # откуда загружать дашборды
+      - source: grafana_dashboard_json
+        target: /etc/grafana/provisioning/dashboards/monitoring-dashboard.json
+    volumes: # хранит пользователей и пароли, кастомные дашборды, настройки плагинов, сессии
+      - grafana_data:/var/lib/grafana
+    networks:
+      - monitoring
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+  # Node Exporter по умолчанию смотрит в /proc, но внутри контейнера 
+  # это /proc контейнера, а не хоста. Поэтому монтируем хост-директории 
+  # в /host/ и указываем путь через флаги.
+  node_exporter:
+    image: prom/node-exporter:latest
+    volumes:
+      - /proc:/host/proc:ro   # Доступ к процессам, CPU, памяти (виртуальная ФС ядра)
+      - /sys:/host/sys:ro     # инфо об устройствах, ядре
+      - /:/rootfs:ro          # корневая ФС для мониторинга дискового пространства
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--collector.filesystem.ignored-mount-points=^/(sys|proc|dev|host|etc)($$|/)' # игнорировать /sys/*, /proc/*, /dev/*, /host/*, /etc/*
+    networks:
+      - monitoring
+    deploy:
+      mode: global    # запустить на каждой ноде кластера
+      restart_policy:
+        condition: on-failure
+
+  blackbox_exporter:
+    image: prom/blackbox-exporter:latest
+    ports:
+      - "9115:9115"
+    networks:
+      - monitoring
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - /:/rootfs:ro                          # Вся ФС для анализа использования диска контейнерами
+      - /var/run:/var/run:ro                  # Доступ к Docker сокету (узнать о контейнерах)
+      - /sys:/sys:ro                          # Системная информация о cgroups
+      - /var/lib/docker/:/var/lib/docker:ro   # Слои образов, логи контейнеров
+      - /dev/disk/:/dev/disk:ro               # Информация о дисковых устройствах
+    networks:
+      - monitoring
+    deploy:
+      mode: global
+      restart_policy:
+        condition: on-failure
+
+  promtail:
+    image: grafana/promtail:latest
+    configs:
+      - source: promtail_config
+        target: /etc/promtail/config.yml
+    volumes:
+      # Логи контейнеров Docker
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      # Сокет Docker для обнаружения контейнеров
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - promtail_positions:/positions
+    command: 
+      -config.file=/etc/promtail/config.yml
+    networks:
+      - monitoring
+    deploy:
+      mode: global
+      restart_policy:
+        condition: on-failure
+  
+  alertmanager:
+    image: prom/alertmanager:latest
+    ports:
+      - "9093:9093"
+    configs:
+      - source: alertmanager_config
+        target: /etc/alertmanager/alertmanager.yml
+    networks:
+      - monitoring
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+
+networks:
+  monitoring:
+    driver: overlay
+    attachable: true
+  backend:
+    external: true
+    name: app_backend
+
+volumes:
+  prometheus_data:
+  loki_data:
+  grafana_data:
+  promtail_positions:
+
+configs:
+  prometheus_config:
+    file: ./prometheus/prometheus.yml
+  alertmanager_config:
+    file: ./alertmanager/alertmanager.yml
+  prometheus_alerts:
+    file: ./prometheus/alerts.yml
+  loki_config:
+    file: ./loki/loki-config.yml
+  promtail_config:
+    file: ./loki/promtail-config.yml
+  grafana_datasources:
+    file: ./grafana/datasources.yml
+  grafana_dashboards_config:
+    file: ./grafana/dashboards.yml
+  grafana_dashboard_json:
+    file: ./grafana/dashboards/monitoring-dashboard.json
